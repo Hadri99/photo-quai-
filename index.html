@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Photo quai</title>
+<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icone.png">
+<meta name="theme-color" content="#101418">
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%;background:#101418;color:#fff;font-family:system-ui,sans-serif;overscroll-behavior:none}
+button,input{font:inherit;border-radius:14px;border:0}
+button{font-weight:800;color:#fff;touch-action:manipulation;user-select:none}
+button:active{filter:brightness(.75)} button:disabled{opacity:.4}
+.ecran{height:100dvh;display:flex;flex-direction:column;gap:12px;padding:12px;padding-bottom:max(12px,env(safe-area-inset-bottom))}
+#debut{justify-content:center;gap:18px}
+label{font-size:24px;font-weight:700}
+input{width:100%;min-height:80px;font-size:32px;font-weight:800;text-align:center;background:#fff;color:#101418}
+.bleu{background:#0b63d6}.vert{background:#137a3a}.gris{background:#3a444f}
+.grand{min-height:110px;font-size:34px}
+#vue{position:relative;flex:1;min-height:0;background:#000;border-radius:14px;overflow:hidden}
+video{width:100%;height:100%;object-fit:contain}
+#mini{position:absolute;right:8px;bottom:8px;width:84px;border:3px solid #fff;border-radius:8px}
+#eclair{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .25s}
+#eclair.on{opacity:.9;transition:none}
+#message{position:absolute;left:8px;top:8px;max-width:calc(100% - 16px);padding:10px 16px;border-radius:12px;font-size:20px;font-weight:700;background:#26303ae6}
+#message.ok{background:#137a3a}#message.ko{background:#a33a00}
+#lumiere{position:absolute;left:8px;bottom:8px;min-height:64px;padding:0 18px;font-size:18px}
+#travail{flex-direction:row;padding:10px max(10px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left))}
+#boutons{width:32%;display:grid;grid-template-rows:1fr 1fr;gap:18px}
+#photo,#envoyer{padding:6px;font-size:clamp(24px,4.2vw,48px);line-height:1.15}
+#alerte{font-size:20px;font-weight:700;color:#ffb27a;margin:0}
+@media(orientation:portrait){#travail{flex-direction:column}#boutons{width:100%;grid-template:180px/1fr 1fr}#photo,#envoyer{font-size:clamp(24px,7.4vw,40px)}}
+</style></head><body>
+<form id="debut" class="ecran" hidden>
+ <label for="code" id="titreCode"></label><input id="code" type="password" autocomplete="off">
+ <p id="alerte" role="alert"></p><button class="bleu grand" id="valider">OK</button>
+</form>
+<main id="travail" class="ecran" hidden>
+ <div id="vue"><video id="video" autoplay playsinline muted></video><div id="message" role="status"></div>
+ <button class="gris" id="lumiere" hidden>Lumière</button><img id="mini" alt="Dernière photo" hidden><div id="eclair"></div></div>
+ <div id="boutons"><button class="bleu" id="photo">PRISE DE PHOTO</button><button class="vert" id="envoyer">ENVOYER</button></div>
+</main>
+<script src="reglage.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+let flux=null,occupe=false,envoiEnCours=false,miniUrl='',lampe=false;
+const lire=k=>{try{return localStorage.getItem(k)||''}catch{return''}}, ecrire=(k,v)=>{try{localStorage.setItem(k,v)}catch{}};
+// Sans relais e-mail : envoi direct à Telegram. Le jeton reste sur le téléphone.
+const TG=!URL_ENVOI, CLE=TG?'jeton':'code', API='https://api.telegram.org/bot';
+let code=lire(CLE),chat=TG?lire('chat'):'',trouve=null;
+// --- Photos en attente, gardées sur le téléphone
+const base=new Promise((ok,ko)=>{const r=indexedDB.open('photos',1);r.onupgradeneeded=()=>r.result.createObjectStore('attente',{keyPath:'id'});r.onsuccess=()=>ok(r.result);r.onerror=()=>ko(r.error)});
+async function db(mode,f){const b=await base;return new Promise((ok,ko)=>{const t=b.transaction('attente',mode),r=f(t.objectStore('attente'));t.oncomplete=()=>ok(r.result);t.onerror=t.onabort=()=>ko(t.error)})}
+const pluriel=n=>n+(n>1?' photos':' photo');
+function dire(t,c=''){$('message').textContent=t;$('message').className=c}
+async function compteur(){const n=await db('readonly',s=>s.count());$('envoyer').textContent=n?`ENVOYER (${n})`:'ENVOYER';$('envoyer').disabled=!n||envoiEnCours;return n}
+async function camera(){
+ if(flux)flux.getTracks().forEach(t=>t.stop());flux=null;lampe=false;
+ try{flux=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:2560},height:{ideal:1440}}});
+  $('video').srcObject=flux;const t=flux.getVideoTracks()[0];$('lumiere').hidden=!(t.getCapabilities&&t.getCapabilities().torch);
+  const n=await compteur();dire(n?pluriel(n)+' à envoyer':'Prêt')
+ }catch{dire('Caméra bloquée : autorisez-la dans le navigateur','ko')}}
+function demarrer(){$('debut').hidden=true;$('travail').hidden=false;camera()}
+function demanderCode(t=''){if(flux)flux.getTracks().forEach(t=>t.stop());flux=null;$('travail').hidden=true;$('debut').hidden=false;$('code').value='';$('alerte').textContent=t}
+$('titreCode').textContent=TG?'Jeton du bot Telegram':"Code d'accès";
+$('code').oninput=()=>{trouve=null;$('valider').textContent='OK'};
+$('debut').onsubmit=async e=>{e.preventDefault();const v=$('code').value.trim();
+ if(!v){$('alerte').textContent='Champ vide';return}
+ if(TG){
+  if(!trouve){$('valider').disabled=true;$('alerte').textContent='Recherche du groupe…';
+   try{const j=await(await fetch(`${API}${encodeURIComponent(v)}/getUpdates`)).json();
+    if(!j.ok){$('alerte').textContent='Jeton refusé par Telegram';return}
+    const g=j.result.map(u=>(u.message||u.my_chat_member||{}).chat).filter(c=>c&&c.type!=='private').pop();
+    if(!g){$('alerte').textContent='Groupe introuvable : écrivez /start dans le groupe, puis OK';return}
+    trouve=g;$('alerte').textContent=`Envoyer les photos au groupe « ${g.title} » ?`;$('valider').textContent='OUI, CE GROUPE'
+   }catch{$('alerte').textContent='Pas de réseau'}finally{$('valider').disabled=false}return}
+  chat=String(trouve.id);ecrire('chat',chat)}
+ code=v;ecrire(CLE,code);$('valider').textContent='OK';trouve=null;demarrer()};
+$('lumiere').onclick=async()=>{try{await flux.getVideoTracks()[0].applyConstraints({advanced:[{torch:!lampe}]});lampe=!lampe}catch{}};
+$('photo').onclick=async()=>{const v=$('video');if(occupe)return;if(!flux||!v.videoWidth){dire('Caméra pas prête','ko');return}
+ occupe=true;
+ try{const d=new Date(),p=x=>String(x).padStart(2,'0'),w=v.videoWidth,h=v.videoHeight,b=Math.round(Math.max(w,h)*.035);
+  const c=document.createElement('canvas');c.width=w;c.height=h+b;const g=c.getContext('2d');g.drawImage(v,0,0);
+  $('eclair').className='on';setTimeout(()=>$('eclair').className='',80);
+  g.fillStyle='#000';g.fillRect(0,h,w,b);g.fillStyle='#fff';g.font=`bold ${Math.round(b*.6)}px sans-serif`;g.textBaseline='middle';g.fillText(d.toLocaleString('fr-FR'),b*.4,h+b/2,w-b*.8);
+  const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',.88));if(!blob)throw 0;
+  const id=`${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}-${crypto.getRandomValues(new Uint32Array(1))[0].toString(16).padStart(8,'0')}`;
+  await db('readwrite',s=>s.add({id,blob}));
+  if(miniUrl)URL.revokeObjectURL(miniUrl);miniUrl=URL.createObjectURL(blob);$('mini').src=miniUrl;$('mini').hidden=false;
+  if(navigator.vibrate)navigator.vibrate(80);dire(pluriel(await compteur())+' à envoyer')
+ }catch{dire('Photo NON enregistrée, recommencez','ko')}finally{occupe=false}};
+const attendre=ms=>new Promise(r=>setTimeout(r,ms));
+// Envoi en fichiers : Telegram ne réduit pas la qualité
+async function telegram(lot,signal){
+ for(let essai=0;essai<4;essai++){const f=new FormData(),un=lot.length===1;f.append('chat_id',chat);
+  if(un)f.append('document',lot[0].blob,`photo_${lot[0].id}.jpg`);
+  else{f.append('media',JSON.stringify(lot.map((x,i)=>({type:'document',media:'attach://p'+i}))));lot.forEach((x,i)=>f.append('p'+i,x.blob,`photo_${x.id}.jpg`))}
+  const j=await(await fetch(`${API}${encodeURIComponent(code)}/${un?'sendDocument':'sendMediaGroup'}`,{method:'POST',body:f,signal})).json();
+  if(j.ok)return{ok:true,recues:un?1:j.result.length};
+  const q=j.parameters||{};
+  if(q.migrate_to_chat_id){chat=String(q.migrate_to_chat_id);ecrire('chat',chat)}
+  else if(j.error_code===429&&q.retry_after<=60){dire('Telegram fait patienter…');await attendre(q.retry_after*1000+500)}
+  else return{erreur:j.error_code===401||j.error_code===404?'code':'Refus de Telegram : vérifiez le groupe'}}
+ return{erreur:'Telegram occupé, réessayez'}}
+async function relais(lot,signal){const photos=[];for(const x of lot)photos.push({id:x.id,data:await enBase64(x.blob)});
+ const r=await fetch(URL_ENVOI,{method:'POST',signal,headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({code,photos})});
+ try{return await r.json()}catch{return{}}}
+const enBase64=b=>new Promise((ok,ko)=>{const r=new FileReader();r.onload=()=>ok(r.result.split(',')[1]);r.onerror=ko;r.readAsDataURL(b)});
+// Envoi en vrac, par lot (10 photos ou 10 Mo maximum)
+$('envoyer').onclick=async()=>{if(envoiEnCours)return;
+ envoiEnCours=true;$('envoyer').disabled=true;let refus=false,erreur='';
+ try{const t=await db('readonly',s=>s.getAll()),lots=[];let o=0;
+  for(const x of t){const l=lots[lots.length-1];if(!l||l.length>=10||o+x.blob.size>1e7){lots.push([x]);o=x.blob.size}else{l.push(x);o+=x.blob.size}}
+  let i=0;for(const lot of lots){dire(`Envoi ${Math.min(i+lot.length,t.length)} / ${t.length}…`);i+=lot.length;
+   const a=new AbortController(),m=setTimeout(()=>a.abort(),240000);let j;
+   try{j=await(TG?telegram:relais)(lot,a.signal)}finally{clearTimeout(m)}
+   if(j.erreur==='code'){refus=true;break}
+   if(j.ok!==true||j.recues!==lot.length){erreur=j.erreur==='quota'?'Limite d’envoi du jour atteinte':(TG&&j.erreur)||'Erreur du relais';break}
+   await db('readwrite',s=>{let q;for(const x of lot)q=s.delete(x.id);return q})}
+ }catch{erreur='Pas de réseau'}
+ envoiEnCours=false;const n=await compteur();
+ if(refus){code='';ecrire(CLE,'');demanderCode('Code refusé. Photos gardées.')}
+ else if(!n)dire('Tout est envoyé','ok');else dire(erreur?`${erreur}. ${pluriel(n)} en attente`:pluriel(n)+' à envoyer',erreur?'ko':'')};
+// Bouton Bluetooth réglé sur "Entrée" = PHOTO
+addEventListener('keydown',e=>{if(!$('travail').hidden&&e.key==='Enter'){e.preventDefault();if(!e.repeat)$('photo').click()}});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!$('travail').hidden)camera()});
+if(!code||(TG&&!chat))demanderCode();else demarrer();
+if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script></body></html>
